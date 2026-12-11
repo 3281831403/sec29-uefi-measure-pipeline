@@ -7,9 +7,10 @@ holds up when both claims are true, that is, when it found exactly the running
 value its predecessor left and when extending that value with its own digest
 yields exactly the value it leaves behind.
 
-A bank's entries are ordered by triage weight, then ordinal, then intake order, so
-a reader can stop at the first entry under the floor or once the take is full.
-The payload packs each record as a positional array under one magic.
+A bank's entries are ordered by triage weight, then ordinal, then intake order,
+so a reader can stop at the first entry under the floor or once the take is full.
+The payload packs each record as a positional array under one magic and carries
+no wall-clock field, so the same batch dumps byte for byte the same bytes twice.
 """
 
 from __future__ import annotations
@@ -41,8 +42,9 @@ def _resolve(records, tally):
         previous = ZERO
         for record in chain:
             tally.add(1)
+            linked = record["before"] == previous
             extended = record["after"] == _extend(record["before"], record["digest"])
-            record["broken"] = 0 if extended else 1
+            record["broken"] = 0 if (linked and extended) else 1
             previous = record["after"]
             tally.add(1)
 
@@ -68,13 +70,17 @@ def assemble(records, tally=None):
 
 
 def dump(index):
-    """Write the table out as bytes."""
+    """Write the table out as bytes.
+
+    The document is fully determined by the records: no timestamp, no process
+    state, sorted keys.  Two dumps of one batch are therefore identical bytes.
+    """
     payload = {
         "m": _MAGIC,
-        "t_at": round(__import__("time").time(), 7),
-        "r": [[record["id"], record["bank"], record["pcr"], record["seq"], record["kind"],
-         record["digest"], record["before"], record["after"], record["subject"],
-         record["risk"], 0] for record in index["records"]],
+        "r": [[record["id"], record["bank"], record["pcr"], record["seq"],
+               record["kind"], record["digest"], record["before"],
+               record["after"], record["subject"], record["risk"],
+               record["broken"]] for record in index["records"]],
         "t": {key: list(ids) for key, ids in index["table"].items()},
     }
     return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")

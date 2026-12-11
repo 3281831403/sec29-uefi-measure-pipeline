@@ -7,7 +7,8 @@ subject is ``-`` when the entry names no component, otherwise ``s`` followed by
 one or two digits.
 
 The exporter sometimes shouts the component class in upper case, so the class is
-folded on the way in.  A malformed line never reaches the table.
+folded on the way in.  A malformed line never reaches the table; each refusal is
+filed under one of the nine documented codes.
 """
 
 from __future__ import annotations
@@ -25,6 +26,10 @@ KIND_RISK = {"firmware": 20, "shim": 18, "bootloader": 16, "kernel": 14,
 _HEX = re.compile(r"^[0-9a-f]{16}$")
 _SUBJECT = re.compile(r"^s\d{1,2}$")
 
+# The nine documented refusal codes, in canonical order.
+REASON_CODES = ("bad_shape", "bad_bank", "bad_pcr", "bad_seq", "bad_kind",
+                "bad_digest", "bad_before", "bad_after", "bad_subject")
+
 
 def risk_of(pcr, kind, seq):
     """Triage weight of one log entry."""
@@ -32,13 +37,17 @@ def risk_of(pcr, kind, seq):
 
 
 def take(lines, tally=None):
-    """Split raw lines into records; returns ``(records, refused)``."""
+    """Split raw lines into records; returns ``(records, refused)``.
+
+    ``refused`` carries every documented code, including the codes that fired
+    zero times, so a summary never grows or shrinks its key set between batches.
+    """
     tally = Tally() if tally is None else tally
     records = []
-    refused = {}
+    refused = {code: 0 for code in REASON_CODES}
 
     def refuse(code):
-        refused[code] = refused.get(code, 0) + 1
+        refused[code] += 1
 
     for line in lines:
         tally.add(1)
@@ -64,6 +73,7 @@ def take(lines, tally=None):
         if seq > SEQ_MAX:
             refuse("bad_seq")
             continue
+        kind = kind.lower()
         if kind not in KINDS:
             refuse("bad_kind")
             continue
@@ -76,8 +86,9 @@ def take(lines, tally=None):
         if not _HEX.match(after):
             refuse("bad_after")
             continue
-        if subject == "":
-            subject = "-"
+        if subject != "-" and not _SUBJECT.match(subject):
+            refuse("bad_subject")
+            continue
         tally.add(2)
         records.append({
             "id": len(records),

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 
+from . import __version__
+
 
 def _busiest(records):
     counts = {}
@@ -22,14 +24,20 @@ def _busiest(records):
 def digest(state):
     """Collect the counters for a batch."""
     stats = state["stats"]
+    index = state["index"]
+    slot = state["slot"]
     return {
-        "accepted": int(stats.get("seen", 0)),
-        "rejected": 0,
-        "records": int(stats.get("seen", 0)),
+        "accepted": int(stats.get("accepted", 0)),
+        "rejected": int(stats.get("rejected", 0)),
+        "reject_reasons": dict(stats.get("reject_reasons", {})),
+        "records": len(index["records"]),
+        "banks": list(index["buckets"]),
         "requests": int(stats.get("requests", 0)),
         "hits": int(stats.get("hits", 0)),
-        "top_kinds": [],
-        "version": "0",
+        "slot_hits": int(slot.hits),
+        "slot_misses": int(slot.misses),
+        "top_kinds": _busiest(index["records"]),
+        "version": __version__,
     }
 
 

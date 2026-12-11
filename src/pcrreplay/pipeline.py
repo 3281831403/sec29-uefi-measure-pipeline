@@ -19,20 +19,25 @@ DEFAULT_CAPACITY = 8
 
 
 def open_batch(lines, capacity=DEFAULT_CAPACITY, tally=None):
-    """Build the state for one batch."""
-    tally = Tally() if tally is None else tally
-    records, refused = ingest_mod.take(lines, tally)
-    table = index_mod.assemble(records, tally)
+    """Build the state for one batch.
+
+    A caller-supplied tally collects the build units; the state keeps its own
+    tally for question work, so repeated questions on one state are measured
+    against one running account.
+    """
+    build_tally = tally if tally is not None else Tally()
+    records, refused = ingest_mod.take(lines, build_tally)
+    table = index_mod.assemble(records, build_tally)
     return {
         "capacity": int(capacity),
         "records": records,
         "index": table,
-        "slot": Slot(DEFAULT_CAPACITY),
+        "slot": Slot(int(capacity)),
         "tally": Tally(),
         "stats": {
             "seen": len(lines),
-            "accepted": len(lines),
-            "rejected": 0,
+            "accepted": len(records),
+            "rejected": sum(refused.values()),
             "reject_reasons": refused,
             "requests": 0,
             "hits": 0,
@@ -41,7 +46,14 @@ def open_batch(lines, capacity=DEFAULT_CAPACITY, tally=None):
 
 
 def ask(state, spec):
-    """Answer one question; ``{"ok": bool, "reason": str, "hits": [...]}``."""
+    """Answer one question; ``{"ok": bool, "reason": str, "hits": [...]}``.
+
+    Validation happens first and a refused question is a non-event: no request
+    count, no hit count, no store traffic, no charge.
+    """
+    ok, reason = query_mod.accept(spec)
+    if not ok:
+        return {"ok": False, "reason": reason, "hits": []}
     hits = query_mod.answer(state["index"], state["slot"], spec, state["tally"])
     state["stats"]["requests"] += 1
     state["stats"]["hits"] += len(hits)
